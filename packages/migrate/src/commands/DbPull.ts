@@ -30,6 +30,7 @@ import { NoSchemaFoundError } from '../utils/errors'
 import { isSchemaEmpty } from '../utils/isSchemaEmpty'
 import { printDatasource } from '../utils/printDatasource'
 import { printIntrospectedSchema } from '../utils/printIntrospectedSchema'
+import { pullDatabaseComments, injectCommentsIntoSchema } from '../utils/pullDatabaseComments'
 import { removeSchemaFiles } from '../utils/removeSchemaFiles'
 import { saveSchemaFiles } from '../utils/saveSchemaFiles'
 import { createSpinner } from '../utils/spinner'
@@ -199,6 +200,18 @@ Some information will be lost (relations, comments, mapped fields, @ignore...), 
       introspectionSchema = introspectionResult.schema
       introspectionWarnings = introspectionResult.warnings
       debug(`Introspection warnings`, introspectionWarnings)
+
+      if (introspectionSchema && validatedConfig.datasource.url && (firstDatasource?.provider === 'postgresql' || firstDatasource?.provider === 'postgres' || firstDatasource?.provider === 'cockroachdb')) {
+        try {
+          const schemas = args['--schemas']?.split(',') ?? (firstDatasource as any)?.schemas ?? ['public']
+          const dbComments = await pullDatabaseComments(validatedConfig.datasource.url, schemas)
+          for (const file of introspectionSchema.files) {
+            file.content = injectCommentsIntoSchema(file.content, dbComments)
+          }
+        } catch (e) {
+          debug(`Failed to pull database comments:`, e)
+        }
+      }
     } catch (e: any) {
       introspectionSpinner.failure()
 
