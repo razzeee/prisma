@@ -51,7 +51,9 @@
   },
   "dependencies": {
     "@prisma/client-generator-registry": "workspace:*",
+    "@prisma/dmmf": "workspace:*",
     "@prisma/config": "workspace:*",
+    "pg": "8.14.1",
     "@prisma/debug": "workspace:*",
     "@prisma/driver-adapter-utils": "workspace:*",
     "@prisma/engines-version": "7.4.0-16.d0314091cdd30494eefc61d346f8c09aca20dfca",

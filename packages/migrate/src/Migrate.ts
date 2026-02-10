@@ -1,11 +1,12 @@
 import { SchemaEngineConfigInternal } from '@prisma/config'
-import { MigrateTypes, SchemaContext, toSchemasContainer } from '@prisma/internals'
+import { getConfig, getDMMF, MigrateTypes, SchemaContext, toSchemasContainer, toSchemasWithConfigDir } from '@prisma/internals'
 
 import { Extension } from './extensions'
 import type { SchemaEngine } from './SchemaEngine'
 import { SchemaEngineCLI } from './SchemaEngineCLI'
 import type { EngineArgs, EngineResults } from './types'
 import { createMigration, writeMigrationLockfile, writeMigrationScript } from './utils/createMigration'
+import { getDatabaseComments } from './utils/getDatabaseComments'
 import { listMigrations } from './utils/listMigrations'
 
 type MigrateSetupInput = {
@@ -83,7 +84,18 @@ export class Migrate {
     })
     const { baseDir, lockfile } = migrationsList
 
-    if (migrationScript === null) {
+    let finalMigrationScript = migrationScript
+
+    if (finalMigrationScript !== null) {
+      const datamodel = params.schema.files.map((f) => [f.path, f.content] as [string, string])
+      const dmmf = await getDMMF({ datamodel })
+      const dbComments = getDatabaseComments(dmmf, connectorType)
+      if (dbComments.length > 0) {
+        finalMigrationScript += '\n' + dbComments.join('\n') + '\n'
+      }
+    }
+
+    if (finalMigrationScript === null) {
       return {
         generatedMigrationName: undefined,
       }
@@ -100,7 +112,7 @@ export class Migrate {
       baseDir,
       extension,
       migrationName: generatedMigrationName,
-      script: migrationScript,
+      script: finalMigrationScript,
     }).catch((e: Error) => {
       throw new Error(`Failed to write migration script to ${directoryPath}: ${e.message}`)
     })
@@ -197,13 +209,30 @@ export class Migrate {
   }
 
   public async push({ force = false }: { force?: boolean }): Promise<EngineResults.SchemaPush> {
-    const schema = this.getPrismaSchema()
+    const schemasContainer = this.getPrismaSchema()
 
     const { warnings, unexecutable, executedSteps } = await this.engine.schemaPush({
       force,
-      schema,
+      schema: schemasContainer,
       filters: this.schemaFilter,
     })
+
+    if (executedSteps > 0 || force) {
+      const datamodel = schemasContainer.files.map((f) => [f.path, f.content] as [string, string])
+      const [dmmf, config] = await Promise.all([getDMMF({ datamodel }), getConfig({ datamodel })])
+      const provider = config.datasources[0]?.provider
+      const dbComments = getDatabaseComments(dmmf, provider)
+
+      if (dbComments.length > 0 && this.schemaContext) {
+        await this.engine.dbExecute({
+          datasourceType: {
+            tag: 'schema',
+            ...toSchemasWithConfigDir(this.schemaContext, this.schemaContext.schemaRootDir),
+          },
+          script: dbComments.join('\n'),
+        })
+      }
+    }
 
     return {
       executedSteps,
